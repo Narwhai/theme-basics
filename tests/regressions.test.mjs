@@ -213,7 +213,7 @@ test("Base16 imports accept quoted hex prefixes but not truncated values or unre
   const { plugin, writes } = fixture();
   const invalid = ['baseFF: "ffffff"', 'base00: "1234567"', 'base00: "123456', 'base00: #123456'];
   for (const yaml of invalid) {
-    assert.deepEqual(await plugin.applyBase16Theme(yaml, "light"), { success: false, count: 0 });
+    assert.deepEqual(await plugin.applyBase16Theme(yaml, "light"), { success: false, count: 0, assigned: 0 });
   }
   assert.equal(writes.length, 0);
   const valid = `palette:
@@ -221,7 +221,7 @@ test("Base16 imports accept quoted hex prefixes but not truncated values or unre
     base01: '123456' # secondary
     base0A: fedcba
     base0D: "0000FF"`;
-  assert.deepEqual(await plugin.applyBase16Theme(valid, "light"), { success: true, count: 4 });
+  assert.deepEqual(await plugin.applyBase16Theme(valid, "light"), { success: true, count: 4, assigned: 0 });
   assert.equal(plugin.settings.palettes.light[0], "#abcdef");
   assert.equal(plugin.settings.palettes.light[1], "#123456");
   assert.equal(plugin.settings.palettes.light[10], "#fedcba");
@@ -829,13 +829,65 @@ test("iTerm2 import replaces slots in place, extends the palette and is atomic",
   assert.deepEqual(plugin.settings, before);
   const count = writes.length;
   const input = `<plist><dict>${scheme("Ansi 0 Color", "102030")}${scheme("Background Color", "405060")}</dict></plist>`;
-  assert.equal(await plugin.applyItermColors(input, "dark"), 2);
+  assert.deepEqual(await plugin.applyItermColors(input, "dark"), { count: 2, assigned: 0 });
   assert.equal(writes.length, count + 1);
   assert.equal(plugin.getResolvedProfile("dark").h1Color, "#102030");
   assert.equal(plugin.settings.palettes.dark[5], "#abcdef");
   assert.equal(plugin.settings.palettes.dark.length, 17);
   assert.equal(plugin.settings.palettes.dark[16], "#405060");
   assert.deepEqual(plugin.settings.palettes.light, before.palettes.light);
+  assert.deepEqual(plugin.settings.colorAssignments.dark, before.colorAssignments.dark, "no auto-assign by default");
+});
+
+test("iTerm2 auto-assign derives surfaces and maps settings by role in one save", async () => {
+  const { plugin, writes } = fixture();
+  const { readFile } = await import("node:fs/promises");
+  const input = await readFile(new URL("./fixtures/Flexoki Dark.itermcolors", import.meta.url), "utf8");
+  await plugin.setProfileValue("dark", "textNormal", "#ff00ff");
+  await plugin.setProfileValue("dark", "fontTextSize", "18px");
+  const count = writes.length;
+  const result = await plugin.applyItermColors(input, "dark", { autoAssign: true });
+  assert.equal(writes.length, count + 1);
+  assert.equal(result.count, 28);
+  assert.equal(plugin.settings.palettes.dark.length, 28);
+  const resolved = plugin.getResolvedProfile("dark");
+  assert.equal(resolved.backgroundPrimary, "#100f0f");
+  assert.equal(resolved.textNormal, "#cecdc3", "auto-assign replaces a literal override");
+  assert.equal(plugin.getProfile("dark").textNormal, "");
+  assert.equal(resolved.unresolvedLinkColor, "#d14d41");
+  assert.equal(resolved.linkColor, "#4385be");
+  assert.equal(resolved.codeNormal, "#879a39");
+  assert.equal(resolved.boldColor, "#fffcf0");
+  assert.equal(resolved.highlightBackground, "#403e3c");
+  assert.equal(resolved.backgroundSecondary, plugin.settings.palettes.dark[24]);
+  assert.equal(resolved.textMuted, plugin.settings.palettes.dark[26]);
+  assert.match(resolved.backgroundSecondary, /^#[0-9a-f]{6}$/);
+  assert.equal(resolved.fontTextSize, "18px", "non-color settings are untouched");
+  assert.equal(result.assigned, Object.keys(plugin.settings.colorAssignments.dark).length);
+  assert.deepEqual(plugin.settings.colorAssignments.light, {});
+  for (const level of [1, 2, 3, 4, 5, 6]) {
+    assert.equal(plugin.settings.colorAssignments.dark[`h${level}Color`], undefined, "headings are not auto-assigned");
+  }
+  // Palette edits later flow through, as with manual assignments.
+  await plugin.setPaletteColor("dark", 4, "#0000ff");
+  assert.equal(plugin.getResolvedProfile("dark").linkColor, "#0000ff");
+});
+
+test("Base16 auto-assign follows the styling guidelines and skips missing colors", async () => {
+  const { plugin } = fixture();
+  await plugin.setProfileValue("light", "linkColor", "#123456");
+  const yaml = 'base00: "ffffff"\nbase01: "eeeeee"\nbase05: "222222"\nbase08: "ff0000"\nbase0B: "00ff00"';
+  const result = await plugin.applyBase16Theme(yaml, "light", { autoAssign: true });
+  assert.equal(result.count, 5);
+  const resolved = plugin.getResolvedProfile("light");
+  assert.equal(resolved.backgroundPrimary, "#ffffff");
+  assert.equal(resolved.backgroundSecondary, "#eeeeee");
+  assert.equal(resolved.textNormal, "#222222");
+  assert.equal(resolved.unresolvedLinkColor, "#ff0000");
+  assert.equal(resolved.codeNormal, "#00ff00");
+  assert.equal(resolved.linkColor, "#123456", "base0D missing: keep the existing link color");
+  assert.equal(plugin.settings.colorAssignments.light.linkColor, undefined);
+  assert.equal(result.assigned, Object.keys(plugin.settings.colorAssignments.light).length);
 });
 
 test("custom commit reuses equivalent hex, preserves alpha and adds only one slot", async () => {

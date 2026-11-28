@@ -284,3 +284,36 @@ export function parseItermColors(
   }
   return colors;
 }
+
+/** Derived iTerm2 slots: [slot, share of foreground mixed into the background]. */
+export const ITERM_DERIVED_COLORS: ReadonlyArray<readonly [slot: number, name: string, amount: number]> = [
+  [24, "Surface", 0.06],
+  [25, "Raised surface", 0.12],
+  [26, "Muted text", 0.65],
+  [27, "Faint text", 0.4],
+];
+
+function mixColors(base: string, mixed: string, amount: number): string {
+  const rgb = (value: string): number[] | null => {
+    const digits = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(value)?.[1];
+    return digits ? [0, 2, 4].map((offset) => Number.parseInt(digits.slice(offset, offset + 2), 16)) : null;
+  };
+  const from = rgb(base);
+  const to = rgb(mixed);
+  if (!from || !to) return `color-mix(in srgb, ${mixed} ${Math.round(amount * 100)}%, ${base})`;
+  return "#" + from.map((channel, index) =>
+    Math.round(channel + ((to[index] ?? channel) - channel) * amount).toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * iTerm2 schemes lack secondary surfaces and dimmed text, so derive them by
+ * mixing foreground into background. Returns nothing if either is missing.
+ */
+export function deriveItermColors(colors: ReadonlyMap<number, string>): Map<number, string> {
+  const background = colors.get(16);
+  const foreground = colors.get(17);
+  const derived = new Map<number, string>();
+  if (!background || !foreground) return derived;
+  for (const [slot, , amount] of ITERM_DERIVED_COLORS) derived.set(slot, mixColors(background, foreground, amount));
+  return derived;
+}

@@ -37,6 +37,9 @@ const SECTION_CLASS = "theme-basics-section";
 const PALETTE_LIST_FORMAT_DESC = "Choose CSV or a JSON array of color strings. " +
   "CSV example: #1e1e2e, #f38ba8, rgb(166, 227, 161). " +
   "JSON example: [\"#1e1e2e\", \"#f38ba8\", \"rgb(166, 227, 161)\"].";
+const AUTO_ASSIGN_DESC = "Also assign the imported colors to settings by their meaning: backgrounds, " +
+  "text, links, code, tags and more. Headings are left to inherit the text color. Overrides those settings' current colors; " +
+  "settings without a matching color keep theirs.";
 const PALETTE_LIST_PLACEHOLDER = "CSV (commas or new lines):\n#1e1e2e, #f38ba8, rgb(166, 227, 161)\n\n" +
   "JSON (array of strings):\n[\"#1e1e2e\", \"#f38ba8\", \"rgb(166, 227, 161)\"]";
 
@@ -168,6 +171,9 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   private paletteList = "";
   private itermColors = "";
   private itermColorsRevision = 0;
+  /** Import toggles are transient UI state, like the pasted scheme text. */
+  private autoAssignIterm = false;
+  private autoAssignBase16 = false;
   private paletteListFormat: "csv" | "json" | "" = "";
   private paletteListRevision = 0;
   private profileSelectionRevision = 0;
@@ -524,6 +530,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
             "Pick a scheme that matches this profile, e.g. a dark scheme for the Dark profile.",
           render: this.renderRow(token, (setting, rowToken) => this.configureItermInput(setting, rowToken)),
         },
+        this.autoAssignDef("iterm", token),
         {
           name: `Apply iTerm2 scheme to ${PROFILE_LABELS[mode]}`,
           searchable: false,
@@ -556,6 +563,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
             this.configureBase16TextareaRow(setting, rowToken);
           }),
         },
+        this.autoAssignDef("base16", token),
         {
           name: `Apply Base16 theme to ${PROFILE_LABELS[mode]}`,
           searchable: false,
@@ -578,10 +586,27 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       "replace updates slots by position while retaining remaining colors and assignments.";
   }
 
+  private autoAssignDef(source: "iterm" | "base16", token: DisplayToken): SettingGroupItem {
+    return {
+      name: "Auto-assign colors",
+      desc: AUTO_ASSIGN_DESC,
+      render: this.renderRow(token, (setting, rowToken) => {
+        setting.addToggle((toggle) => toggle
+          .setValue(source === "iterm" ? this.autoAssignIterm : this.autoAssignBase16)
+          .onChange((value) => {
+            if (this.isStale(rowToken)) return;
+            if (source === "iterm") this.autoAssignIterm = value;
+            else this.autoAssignBase16 = value;
+          }));
+      }),
+    };
+  }
+
   private itermDescription(mode: ProfileMode): string {
     return `Replace colors in the ${PROFILE_LABELS[mode]} palette from an iTerm2 color scheme ` +
       "(see iterm2colorschemes.com). ANSI colors 0–15 fill Colors 1–16; background, foreground, bold, link, " +
-      "selection, selected text, cursor and cursor text fill Colors 17–24. " +
+      "selection, selected text, cursor and cursor text fill Colors 17–24; surfaces and muted/faint text " +
+      "blended from background and foreground fill Colors 25–28. " +
       "Existing assignments stay attached to the same slots; colors missing from the scheme are unchanged.";
   }
 
@@ -714,8 +739,9 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       .onClick(async () => {
         if (this.isStale(token)) return;
         try {
-          const count = await this.plugin.applyItermColors(this.itermColors, mode);
-          new Notice(`Applied ${count} iTerm2 colors to the ${PROFILE_LABELS[mode]} palette.`);
+          const result = await this.plugin.applyItermColors(this.itermColors, mode, { autoAssign: this.autoAssignIterm });
+          new Notice(`Applied ${result.count} iTerm2 colors to the ${PROFILE_LABELS[mode]} palette` +
+            (result.assigned ? ` and assigned ${result.assigned} settings.` : "."));
           if (!this.isStale(token)) this.refreshDisplayPreserveScroll();
         } catch (error) {
           new Notice(`Unable to import color scheme: ${error instanceof Error ? error.message : String(error)}`);
@@ -1025,10 +1051,17 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
         .onClick(async () => {
           if (this.isStale(token)) return;
           const yaml = this.base16Yaml;
-          const result = await this.plugin.applyBase16Theme(yaml, editedMode);
+          let result;
+          try {
+            result = await this.plugin.applyBase16Theme(yaml, editedMode, { autoAssign: this.autoAssignBase16 });
+          } catch (error) {
+            new Notice(`Unable to apply Base16 theme: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+          }
           if (result.success) {
             new Notice(
-              `Applied ${result.count} Base16 colors to the ${PROFILE_LABELS[editedMode]} profile.`
+              `Applied ${result.count} Base16 colors to the ${PROFILE_LABELS[editedMode]} profile` +
+                (result.assigned ? ` and assigned ${result.assigned} settings.` : ".")
             );
             if (this.isStale(token)) return;
             this.refreshDisplayPreserveScroll();

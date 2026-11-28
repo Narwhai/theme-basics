@@ -105,6 +105,57 @@ are not applied until **Set**.
 Existing legacy custom CSS values, including transparency, are preserved until
 explicitly changed or reset.
 
+### Importing iTerm2 color schemes
+
+On the palette page, paste the contents of an `.itermcolors` file from
+[iTerm2 Color Schemes](https://iterm2colorschemes.com/) or load the file, then
+press **Apply**. Schemes are imported into the profile being edited, so pick
+one that matches it, e.g. *Flexoki Dark* for the Dark profile and *Flexoki
+Light* for the Light profile.
+
+- ANSI colors 0–15 fill Colors 1–16.
+- Background, foreground, bold, link, selection, selected text, cursor and
+  cursor text colors fill Colors 17–24. The palette grows if needed.
+- Terminal schemes have no secondary backgrounds or dimmed text, so four colors
+  are blended from the background and foreground: surface (6% foreground),
+  raised surface (12%), muted text (65%) and faint text (40%). These fill
+  Colors 25–28.
+- Schemes containing `(Dark)` / `(Light)` variants use the one matching the
+  profile.
+- sRGB colors are imported as hex (with alpha if it is below 1); Display P3
+  colors become `color(display-p3 …)`.
+
+Colors the scheme leaves out stay as they are, and assignments stay attached to
+their slots. An invalid scheme changes nothing.
+
+### Auto-assigning imported colors
+
+Base16 and iTerm2 colors have fixed meanings, so both imports have an
+**Auto-assign colors** toggle (off by default). When it's on, the import also
+assigns settings to the matching palette slots:
+
+| Settings | Base16 | iTerm2 |
+| --- | --- | --- |
+| Primary background | base00 | Background |
+| Secondary and primary alt backgrounds, form fields, code and tag backgrounds | base01 | Surface (blended) |
+| Secondary alt and interactive backgrounds, divider, tag border | base02 | Raised surface (blended) |
+| Highlight background | base02 | Selection |
+| Body / muted / faint text | base05 / base04 / base03 | Foreground / muted / faint (blended) |
+| Bold | base0A | Bold |
+| Italic, tag text | base0E | ANSI 5 (magenta) |
+| Internal links | base0D | ANSI 4 (blue) |
+| External links | base09 | ANSI 6 (cyan) |
+| Unresolved links | base08 | ANSI 1 (red) |
+| Code text | base0B | ANSI 2 (green) |
+| Blockquote border | base0C | ANSI 6 (cyan) |
+
+Auto-assigned settings replace their current colors, including custom values.
+A setting whose color is missing from the scheme keeps its current value.
+Heading colors are never auto-assigned; they keep inheriting the body text
+color unless you assign them yourself.
+Because these are normal palette assignments, you can change any of them
+afterwards, and editing a palette slot updates every setting assigned to it.
+
 ### Importing colors
 
 On the palette page, paste a list or load a CSV/JSON file, select its format,
