@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 const bundled = await build({
@@ -12,7 +13,7 @@ const bundled = await build({
 const output = bundled.outputFiles[0];
 if (!output) throw new Error("No palette import test bundle was produced.");
 const sourceUrl = `data:text/javascript;base64,${Buffer.from(output.text).toString("base64")}`;
-const { parsePaletteColorList } = await import(sourceUrl);
+const { parsePaletteColorList, parseItermColors } = await import(sourceUrl);
 const accept = () => true;
 
 test("JSON imports a list of CSS color strings without changing their contents", () => {
@@ -118,4 +119,62 @@ test("the parser has no arbitrary color-count limit and rejects unknown formats"
   assert.deepEqual(parsePaletteColorList(JSON.stringify(colors), "json", accept), colors);
   assert.deepEqual(parsePaletteColorList(colors.join(","), "csv", accept), colors);
   assert.throws(() => parsePaletteColorList("red", "yaml", accept), /unsupported/i);
+});
+
+function itermColor(key, [r, g, b, a], space = "sRGB") {
+  return `<key>${key}</key>\n<dict>\n<key>Color Space</key><string>${space}</string>\n` +
+    `<key>Red Component</key><real>${r}</real>\n<key>Green Component</key><real>${g}</real>\n` +
+    `<key>Blue Component</key><integer>${b}</integer>\n` +
+    (a === undefined ? "" : `<key>Alpha Component</key><real>${a}</real>\n`) + "</dict>";
+}
+const plist = (...entries) => `<?xml version="1.0"?><plist version="1.0"><dict>${entries.join("\n")}</dict></plist>`;
+
+test("iTerm2 import maps a real scheme: ANSI 0-15 to slots 0-15, UI colors after", async () => {
+  const input = await readFile(new URL("./fixtures/Flexoki Dark.itermcolors", import.meta.url), "utf8");
+  const colors = parseItermColors(input, "dark", accept);
+  assert.equal(colors.get(0), "#100f0f");
+  assert.equal(colors.get(1), "#d14d41");
+  assert.equal(colors.get(16), "#100f0f", "background");
+  assert.deepEqual([...colors.keys()], Array.from({ length: 24 }, (_, index) => index));
+  for (const color of colors.values()) assert.match(color, /^#[0-9a-f]{6}$/);
+});
+
+test("iTerm2 import handles alpha, P3, clamping, comments and missing keys", () => {
+  const input = plist(
+    "<!-- <key>Ansi 1 Color</key><dict><key>Red Component</key><real>1</real></dict> -->",
+    itermColor("Ansi 0 Color", [1, 0, 0, 0.5]),
+    itermColor("Ansi 2 Color", [1.2, -0.1, 0]),
+    itermColor("Ansi 3 Color", [0.5, 0.25, 1], "P3"),
+    itermColor("Ansi 4 Color", [0.5, 0.25, 1, 0.5], "P3"),
+    itermColor("Selection Color", [0, 0, 1, 1]),
+  );
+  const colors = parseItermColors(input, "light", accept);
+  assert.deepEqual([...colors], [
+    [0, "#ff000080"], [2, "#ff0000"], [3, "color(display-p3 0.5 0.25 1)"],
+    [4, "color(display-p3 0.5 0.25 1 / 0.5)"], [20, "#0000ff"],
+  ]);
+});
+
+test("iTerm2 import prefers the variant matching the profile mode", () => {
+  const input = plist(
+    itermColor("Background Color", [0.5, 0.5, 0.5]),
+    itermColor("Background Color (Dark)", [0, 0, 0]),
+    itermColor("Background Color (Light)", [1, 1, 1]),
+    itermColor("Ansi 0 Color (Dark)", [0, 0, 0]),
+  );
+  assert.equal(parseItermColors(input, "dark", accept).get(16), "#000000");
+  assert.equal(parseItermColors(input, "light", accept).get(16), "#ffffff");
+  assert.equal(parseItermColors(input, "light", accept).has(0), false, "no fallback to the other variant");
+});
+
+test("iTerm2 import rejects empty, unrelated or malformed input", () => {
+  for (const input of ["", "base00: 123456", '["#fff"]', plist(itermColor("Tab Color", [0, 0, 0]))]) {
+    assert.throws(() => parseItermColors(input, "dark", accept), /No iTerm2 colors/, input);
+  }
+  const missing = plist("<key>Ansi 0 Color</key><dict><key>Red Component</key><real>1</real></dict>");
+  assert.throws(() => parseItermColors(missing, "dark", accept), /Ansi 0 Color.*green/i);
+  const bad = plist(itermColor("Ansi 0 Color", ["x", 0, 0]));
+  assert.throws(() => parseItermColors(bad, "dark", accept), /Ansi 0 Color.*red/i);
+  assert.throws(() => parseItermColors(plist(itermColor("Ansi 0 Color", [0, 0, 0])), "dark", () => false),
+    /Unsupported color for Ansi 0 Color/);
 });

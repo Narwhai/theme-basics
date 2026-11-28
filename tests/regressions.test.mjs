@@ -481,6 +481,7 @@ test("settings use neutral palette labels and preserve a legacy value until chan
   const palette = paletteGroup(definitions);
   assert.equal(definitions.some((item) => item.heading === "Import Base16 theme"), false);
   assert.ok(page.items.some((item) => item.heading === "Import Base16 theme"));
+  assert.ok(page.items.some((item) => item.heading === "Import iTerm2 color scheme"));
   assert.deepEqual(palette.items.slice(1).map((item) => item.name), Array.from({ length: 16 }, (_, i) => `Color ${i + 1}`));
   const h1 = h1ColorDef(definitions);
   const extra = {
@@ -815,6 +816,26 @@ test("color list import preserves CSS expressions and is atomic on invalid input
     if (previousCss === undefined) delete global.CSS;
     else global.CSS = previousCss;
   }
+});
+
+test("iTerm2 import replaces slots in place, extends the palette and is atomic", async () => {
+  const { plugin, writes } = fixture();
+  const scheme = (key, hex) => `<key>${key}</key><dict>` + ["Red", "Green", "Blue"].map((name, i) =>
+    `<key>${name} Component</key><real>${Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16) / 255}</real>`).join("") + "</dict>";
+  await plugin.setPaletteColor("dark", 5, "#abcdef");
+  await plugin.setColorAssignment("dark", "h1Color", 0);
+  const before = structuredClone(plugin.settings);
+  await assert.rejects(plugin.applyItermColors("not a scheme", "dark"), /No iTerm2 colors/);
+  assert.deepEqual(plugin.settings, before);
+  const count = writes.length;
+  const input = `<plist><dict>${scheme("Ansi 0 Color", "102030")}${scheme("Background Color", "405060")}</dict></plist>`;
+  assert.equal(await plugin.applyItermColors(input, "dark"), 2);
+  assert.equal(writes.length, count + 1);
+  assert.equal(plugin.getResolvedProfile("dark").h1Color, "#102030");
+  assert.equal(plugin.settings.palettes.dark[5], "#abcdef");
+  assert.equal(plugin.settings.palettes.dark.length, 17);
+  assert.equal(plugin.settings.palettes.dark[16], "#405060");
+  assert.deepEqual(plugin.settings.palettes.light, before.palettes.light);
 });
 
 test("custom commit reuses equivalent hex, preserves alpha and adds only one slot", async () => {

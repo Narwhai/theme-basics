@@ -1,7 +1,7 @@
 import { debounce, normalizePath, Notice, Plugin } from "obsidian";
 
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS, isColorProfileKey, PALETTE_SIZE, PROFILE_KEYS, PROFILE_LABELS } from "./constants";
-import { parsePaletteColorList } from "./palette-import";
+import { parseItermColors, parsePaletteColorList } from "./palette-import";
 import { DefaultThemeStyleTunerSettingTab } from "./settings-tab";
 import { StyleManager } from "./style-manager";
 import { cloneProfile, isObject, isValidCssColor, sanitizeCssValue } from "./utils";
@@ -300,6 +300,22 @@ export default class DefaultThemeStyleTunerPlugin extends Plugin {
       }
     });
     return { success: true, count };
+  }
+
+  /**
+   * Replace palette slots from an iTerm2 .itermcolors scheme: ANSI 0–15 fill
+   * Colors 1–16 and terminal UI colors fill Colors 17–24. Slots for colors the
+   * scheme omits are unchanged; assignments stay attached to their slots.
+   */
+  async applyItermColors(input: string, mode: ProfileMode): Promise<number> {
+    const colors = parseItermColors(input, mode, isValidCssColor);
+    await this.editPalette(mode, (palette) => {
+      for (const [slot, color] of colors) {
+        while (palette.length < slot) palette.push("");
+        palette[slot] = color;
+      }
+    });
+    return colors.size;
   }
 
   private async editPalette(mode: ProfileMode, edit: (palette: string[]) => void): Promise<void> {

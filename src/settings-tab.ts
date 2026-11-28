@@ -166,6 +166,8 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   /** Cached Base16 YAML text – lives on the instance so it survives re-renders. */
   private base16Yaml = "";
   private paletteList = "";
+  private itermColors = "";
+  private itermColorsRevision = 0;
   private paletteListFormat: "csv" | "json" | "" = "";
   private paletteListRevision = 0;
   private profileSelectionRevision = 0;
@@ -515,6 +517,19 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
           this.configureAddPaletteRow(setting, mode, rowToken);
         }),
       },
+      this.sectionGroup("Import iTerm2 color scheme", this.itermDescription(mode), [
+        {
+          name: "iTerm2 color scheme",
+          desc: "Paste the contents of an .itermcolors file or load one. " +
+            "Pick a scheme that matches this profile, e.g. a dark scheme for the Dark profile.",
+          render: this.renderRow(token, (setting, rowToken) => this.configureItermInput(setting, rowToken)),
+        },
+        {
+          name: `Apply iTerm2 scheme to ${PROFILE_LABELS[mode]}`,
+          searchable: false,
+          render: this.renderRow(token, (setting, rowToken) => this.configureItermApply(setting, mode, rowToken)),
+        },
+      ]),
       this.sectionGroup("Import color list", this.paletteListDescription(mode), [
         {
           name: "Color list format",
@@ -561,6 +576,13 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   private paletteListDescription(mode: ProfileMode): string {
     return `Import colors into the ${PROFILE_LABELS[mode]} palette. Append adds new slots; ` +
       "replace updates slots by position while retaining remaining colors and assignments.";
+  }
+
+  private itermDescription(mode: ProfileMode): string {
+    return `Replace colors in the ${PROFILE_LABELS[mode]} palette from an iTerm2 color scheme ` +
+      "(see iterm2colorschemes.com). ANSI colors 0–15 fill Colors 1–16; background, foreground, bold, link, " +
+      "selection, selected text, cursor and cursor text fill Colors 17–24. " +
+      "Existing assignments stay attached to the same slots; colors missing from the scheme are unchanged.";
   }
 
   private base16Description(mode: ProfileMode): string {
@@ -646,6 +668,59 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       };
       input.click();
     }));
+  }
+
+  private configureItermInput(setting: Setting, token: DisplayToken): void {
+    setting.addTextArea((textarea) => {
+      textarea.setPlaceholder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Ansi 0 Color</key>\n  ...")
+        .setValue(this.itermColors)
+        .onChange((value) => {
+          if (!this.isStale(token)) {
+            this.itermColors = value;
+            this.itermColorsRevision++;
+          }
+        });
+      textarea.inputEl.rows = 7;
+      textarea.inputEl.addClass("theme-basics-base16-textarea");
+    });
+    setting.addButton((button) => button.setButtonText("Load file").onClick(() => {
+      if (this.isStale(token)) return;
+      const revision = ++this.itermColorsRevision;
+      // The factory creates in the main document; adopt into the active popout if needed.
+      const input = activeDocument.adoptNode(createEl("input", { type: "file" }));
+      input.accept = ".itermcolors,.plist,.xml";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file || this.isStale(token) || revision !== this.itermColorsRevision) return;
+        try {
+          const contents = await file.text();
+          if (this.isStale(token) || revision !== this.itermColorsRevision) return;
+          this.itermColors = contents;
+          this.refreshDisplayPreserveScroll();
+        } catch (error) {
+          if (!this.isStale(token) && revision === this.itermColorsRevision) {
+            new Notice(`Unable to read color scheme: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      };
+      input.click();
+    }));
+  }
+
+  private configureItermApply(setting: Setting, mode: ProfileMode, token: DisplayToken): void {
+    setting.addButton((button) => button
+      .setButtonText(`Apply to ${PROFILE_LABELS[mode]} profile`)
+      .setCta()
+      .onClick(async () => {
+        if (this.isStale(token)) return;
+        try {
+          const count = await this.plugin.applyItermColors(this.itermColors, mode);
+          new Notice(`Applied ${count} iTerm2 colors to the ${PROFILE_LABELS[mode]} palette.`);
+          if (!this.isStale(token)) this.refreshDisplayPreserveScroll();
+        } catch (error) {
+          new Notice(`Unable to import color scheme: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }));
   }
 
   private configurePaletteListActions(setting: Setting, mode: ProfileMode, token: DisplayToken): void {

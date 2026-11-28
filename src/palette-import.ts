@@ -195,3 +195,92 @@ export function parsePaletteColorList(
   }
   return colors;
 }
+
+/** iTerm2 keys in palette order: ANSI 0–15 fill Colors 1–16, extras follow. */
+export const ITERM_COLOR_KEYS: readonly string[] = [
+  ...Array.from({ length: 16 }, (_, index) => `Ansi ${index} Color`),
+  "Background Color",
+  "Foreground Color",
+  "Bold Color",
+  "Link Color",
+  "Selection Color",
+  "Selected Text Color",
+  "Cursor Color",
+  "Cursor Text Color",
+];
+
+const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function decodeXmlText(value: string): string {
+  return value.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => XML_ENTITIES[name] ?? "").trim();
+}
+
+function formatComponent(value: number): string {
+  return String(Math.round(value * 10000) / 10000);
+}
+
+function hexByte(value: number): string {
+  return Math.round(value * 255).toString(16).padStart(2, "0");
+}
+
+/** Convert one iTerm2 color dictionary body to a CSS color, or throw if malformed. */
+function itermColorToCss(name: string, body: string): string {
+  const fields: Record<string, string> = {};
+  const fieldPattern = /<key>([^<]*)<\/key>\s*<(real|integer|string)>([^<]*)<\/\2>/g;
+  for (const match of body.matchAll(fieldPattern)) {
+    fields[decodeXmlText(match[1] ?? "")] = decodeXmlText(match[3] ?? "");
+  }
+
+  const component = (label: string, fallback?: number): number => {
+    const raw = fields[`${label} Component`];
+    if (raw === undefined && fallback !== undefined) return fallback;
+    const value = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+    if (!Number.isFinite(value)) throw new Error(`${name} has an invalid ${label.toLowerCase()} component.`);
+    return Math.min(1, Math.max(0, value));
+  };
+  const red = component("Red");
+  const green = component("Green");
+  const blue = component("Blue");
+  const alpha = component("Alpha", 1);
+
+  // P3 colors keep their gamut; sRGB, Calibrated and unspecified spaces use hex.
+  if ((fields["Color Space"] ?? "").toLowerCase() === "p3") {
+    const channels = [red, green, blue].map(formatComponent).join(" ");
+    return alpha < 1
+      ? `color(display-p3 ${channels} / ${formatComponent(alpha)})`
+      : `color(display-p3 ${channels})`;
+  }
+  return `#${hexByte(red)}${hexByte(green)}${hexByte(blue)}${alpha < 1 ? hexByte(alpha) : ""}`;
+}
+
+/**
+ * Parse an iTerm2 .itermcolors plist into palette slot assignments. A
+ * "Key (Dark)" or "Key (Light)" variant matching the mode wins over "Key".
+ */
+export function parseItermColors(
+  input: string,
+  mode: "light" | "dark",
+  isValidColor: (color: string) => boolean,
+): Map<number, string> {
+  const source = input.replace(/<!--[\s\S]*?-->/g, "");
+  const entries = new Map<string, string>();
+  for (const match of source.matchAll(/<key>([^<]*)<\/key>\s*<dict>([\s\S]*?)<\/dict>/g)) {
+    entries.set(decodeXmlText(match[1] ?? ""), match[2] ?? "");
+  }
+
+  const variant = mode === "dark" ? "Dark" : "Light";
+  const colors = new Map<number, string>();
+  ITERM_COLOR_KEYS.forEach((key, slot) => {
+    const name = entries.has(`${key} (${variant})`) ? `${key} (${variant})` : key;
+    const body = entries.get(name);
+    if (body === undefined) return;
+    const color = itermColorToCss(name, body);
+    if (!isValidColor(color)) throw new Error(`Unsupported color for ${name}: ${color}`);
+    colors.set(slot, color);
+  });
+
+  if (colors.size === 0) {
+    throw new Error("No iTerm2 colors found. Paste the full contents of a .itermcolors file.");
+  }
+  return colors;
+}
