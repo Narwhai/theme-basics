@@ -34,14 +34,69 @@ import type { SettingDefinitionItem, SettingDefinitionPage, SettingGroupItem } f
 import type { ColorOption, HeadingLevel, ProfileMode, SliderOption } from "./types";
 
 const SECTION_CLASS = "theme-basics-section";
-const PALETTE_LIST_FORMAT_DESC = "Choose CSV or a JSON array of color strings. " +
-  "CSV example: #1e1e2e, #f38ba8, rgb(166, 227, 161). " +
-  "JSON example: [\"#1e1e2e\", \"#f38ba8\", \"rgb(166, 227, 161)\"].";
+type ImportSource = "iterm" | "base16" | "csv" | "json";
+
+interface ImportSourceSpec {
+  /** Dropdown label. */
+  label: string;
+  /** Name of the paste/load row. */
+  inputName: string;
+  inputDesc: string;
+  placeholder: string;
+  rows: number;
+  /** File-picker filter. */
+  accept: string;
+  /** Loaded file names not matching this are flagged as a likely wrong source. */
+  fileName: RegExp;
+}
+
+const IMPORT_SOURCES: Record<ImportSource, ImportSourceSpec> = {
+  iterm: {
+    label: "iTerm2 color scheme",
+    inputName: "iTerm2 color scheme",
+    inputDesc: "Paste the contents of an .itermcolors file or load one. " +
+      "Pick a scheme that matches this profile, e.g. a dark scheme for the Dark profile.",
+    placeholder: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Ansi 0 Color</key>\n  ...",
+    rows: 7,
+    accept: ".itermcolors,.plist,.xml",
+    fileName: /\.(itermcolors|plist|xml)$/i,
+  },
+  base16: {
+    label: "Base16 theme",
+    inputName: "Base16 YAML",
+    inputDesc: "Paste the full text of a Base16 .yaml file or load one. " +
+      "Lines containing base00–base0F hex values are detected automatically; all other lines are ignored.",
+    placeholder: "Paste the base16 YAML here.",
+    rows: 9,
+    accept: ".yaml,.yml",
+    fileName: /\.ya?ml$/i,
+  },
+  csv: {
+    label: "Color list (CSV)",
+    inputName: "Color list",
+    inputDesc: "Paste colors separated by commas or new lines, or load a .csv file.",
+    placeholder: "#1e1e2e, #f38ba8, rgb(166, 227, 161)",
+    rows: 7,
+    accept: ".csv,text/csv",
+    fileName: /\.csv$/i,
+  },
+  json: {
+    label: "Color list (JSON)",
+    inputName: "Color list",
+    inputDesc: "Paste a JSON array of color strings, or load a .json file.",
+    placeholder: "[\"#1e1e2e\", \"#f38ba8\", \"rgb(166, 227, 161)\"]",
+    rows: 7,
+    accept: ".json,application/json",
+    fileName: /\.json$/i,
+  },
+};
+
+function isImportSource(value: string): value is ImportSource {
+  return value === "iterm" || value === "base16" || value === "csv" || value === "json";
+}
 const AUTO_ASSIGN_DESC = "Also assign the imported colors to settings by their meaning: backgrounds, " +
   "text, links, code, tags and more. Headings are left to inherit the text color. Overrides those settings' current colors; " +
   "settings without a matching color keep theirs.";
-const PALETTE_LIST_PLACEHOLDER = "CSV (commas or new lines):\n#1e1e2e, #f38ba8, rgb(166, 227, 161)\n\n" +
-  "JSON (array of strings):\n[\"#1e1e2e\", \"#f38ba8\", \"rgb(166, 227, 161)\"]";
 
 /** Settings sub-pages in root display order; both rendering paths build from this table. */
 type SettingsPageId = "palette" | "backgrounds" | "links" | "typography" | "headings" | "advanced" | "importExport";
@@ -166,16 +221,15 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   /** Incremented by hide(); see {@link DisplayToken.visibility}. */
   private visibility = 0;
 
-  /** Cached Base16 YAML text – lives on the instance so it survives re-renders. */
-  private base16Yaml = "";
-  private paletteList = "";
-  private itermColors = "";
-  private itermColorsRevision = 0;
-  /** Import toggles are transient UI state, like the pasted scheme text. */
-  private autoAssignIterm = false;
-  private autoAssignBase16 = false;
-  private paletteListFormat: "csv" | "json" | "" = "";
-  private paletteListRevision = 0;
+  /**
+   * Palette import state is transient UI state that lives on the instance so it
+   * survives re-renders. One text box is shared by every source and cleared on switch.
+   */
+  private importSource: ImportSource | null = null;
+  private importText = "";
+  /** Bumped on every text/source change so stale async file loads are discarded. */
+  private importRevision = 0;
+  private autoAssign = false;
   private profileSelectionRevision = 0;
   private profileSwitchesInFlight = 0;
   private activeColorModal: PaletteChoiceModal | null = null;
@@ -523,61 +577,67 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
           this.configureAddPaletteRow(setting, mode, rowToken);
         }),
       },
-      this.sectionGroup("Import iTerm2 color scheme", this.itermDescription(mode), [
-        {
-          name: "iTerm2 color scheme",
-          desc: "Paste the contents of an .itermcolors file or load one. " +
-            "Pick a scheme that matches this profile, e.g. a dark scheme for the Dark profile.",
-          render: this.renderRow(token, (setting, rowToken) => this.configureItermInput(setting, rowToken)),
-        },
-        this.autoAssignDef("iterm", token),
-        {
-          name: `Apply iTerm2 scheme to ${PROFILE_LABELS[mode]}`,
-          searchable: false,
-          render: this.renderRow(token, (setting, rowToken) => this.configureItermApply(setting, mode, rowToken)),
-        },
-      ]),
-      this.sectionGroup("Import color list", this.paletteListDescription(mode), [
-        {
-          name: "Color list format",
-          desc: PALETTE_LIST_FORMAT_DESC,
-          render: this.renderRow(token, (setting, rowToken) => this.configurePaletteListFormat(setting, rowToken)),
-        },
-        {
-          name: "Color list",
-          desc: "Paste colors or load a CSV or JSON file.",
-          render: this.renderRow(token, (setting, rowToken) => this.configurePaletteListInput(setting, rowToken)),
-        },
-        {
-          name: "Import colors",
-          desc: this.paletteListDescription(mode),
-          render: this.renderRow(token, (setting, rowToken) => this.configurePaletteListActions(setting, mode, rowToken)),
-        },
-      ]),
-      this.sectionGroup("Import Base16 theme", this.base16Description(mode), [
-        {
-          name: "Base16 YAML",
-          desc: "Paste the full text of a Base16 .yaml file below. " +
-            "Lines containing base00–base0F hex values are detected automatically; all other lines are ignored.",
-          render: this.renderRow(token, (setting, rowToken) => {
-            this.configureBase16TextareaRow(setting, rowToken);
-          }),
-        },
-        this.autoAssignDef("base16", token),
-        {
-          name: `Apply Base16 theme to ${PROFILE_LABELS[mode]}`,
-          searchable: false,
-          render: this.renderRow(token, (setting, rowToken) => {
-            this.configureBase16ApplyRow(setting, mode, rowToken);
-          }),
-        },
-      ]),
+      this.importGroupDef(mode, token),
     ];
   }
 
+  /** One import group; rows after the source dropdown depend on the chosen source. */
+  private importGroupDef(mode: ProfileMode, token: DisplayToken): SettingDefinitionItem {
+    const source = this.importSource;
+    const items: SettingGroupItem[] = [{
+      name: "Import source",
+      desc: "Choose what kind of colors to import.",
+      render: this.renderRow(token, (setting, rowToken) => this.configureImportSource(setting, rowToken)),
+    }];
+    if (source) {
+      const spec = IMPORT_SOURCES[source];
+      items.push({
+        name: spec.inputName,
+        desc: spec.inputDesc,
+        render: this.renderRow(token, (setting, rowToken) => this.configureImportInput(setting, source, rowToken)),
+      });
+      if (source === "iterm" || source === "base16") {
+        items.push(this.autoAssignDef(token), {
+          name: source === "iterm"
+            ? `Apply iTerm2 scheme to ${PROFILE_LABELS[mode]}`
+            : `Apply Base16 theme to ${PROFILE_LABELS[mode]}`,
+          searchable: false,
+          render: this.renderRow(token, (setting, rowToken) => {
+            if (source === "iterm") this.configureItermApply(setting, mode, rowToken);
+            else this.configureBase16ApplyRow(setting, mode, rowToken);
+          }),
+        });
+      } else {
+        items.push({
+          name: `Apply color list to ${PROFILE_LABELS[mode]}`,
+          searchable: false,
+          render: this.renderRow(token, (setting, rowToken) => {
+            this.configurePaletteListActions(setting, mode, source, rowToken);
+          }),
+        });
+      }
+    }
+    return this.sectionGroup("Import colors", this.importDescription(mode, source), items);
+  }
+
+  private importDescription(mode: ProfileMode, source: ImportSource | null): string {
+    switch (source) {
+      case null:
+        return `Import colors into the ${PROFILE_LABELS[mode]} palette. Choose a source to see its options.`;
+      case "iterm":
+        return this.itermDescription(mode);
+      case "base16":
+        return this.base16Description(mode);
+      case "csv":
+        return `${this.paletteListDescription(mode)} Example: #1e1e2e, #f38ba8, rgb(166, 227, 161).`;
+      case "json":
+        return `${this.paletteListDescription(mode)} Example: ["#1e1e2e", "#f38ba8", "rgb(166, 227, 161)"].`;
+    }
+  }
+
   private paletteDescription(mode: ProfileMode): string {
-    return `Edit the ${PROFILE_LABELS[mode]} palette, then select its colors in the main settings. ` +
-      "An unset palette color inherits the theme until you set it. Color 1 corresponds to base00; Color 16 to base0F. " +
+    return `Define colors for the ${PROFILE_LABELS[mode]} theme color palette, making them ` +
+      "available for selection in color settings. " +
       "Enter any supported CSS color or use the picker; add more colors below.";
   }
 
@@ -586,38 +646,36 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       "replace updates slots by position while retaining remaining colors and assignments.";
   }
 
-  private autoAssignDef(source: "iterm" | "base16", token: DisplayToken): SettingGroupItem {
+  private autoAssignDef(token: DisplayToken): SettingGroupItem {
     return {
       name: "Auto-assign colors",
       desc: AUTO_ASSIGN_DESC,
       render: this.renderRow(token, (setting, rowToken) => {
         setting.addToggle((toggle) => toggle
-          .setValue(source === "iterm" ? this.autoAssignIterm : this.autoAssignBase16)
+          .setValue(this.autoAssign)
           .onChange((value) => {
-            if (this.isStale(rowToken)) return;
-            if (source === "iterm") this.autoAssignIterm = value;
-            else this.autoAssignBase16 = value;
+            if (!this.isStale(rowToken)) this.autoAssign = value;
           }));
       }),
     };
   }
 
   private itermDescription(mode: ProfileMode): string {
-    return `Replace colors in the ${PROFILE_LABELS[mode]} palette from an iTerm2 color scheme ` +
-      "(see iterm2colorschemes.com). ANSI colors 0–15 fill Colors 1–16; background, foreground, bold, link, " +
-      "selection, selected text, cursor and cursor text fill Colors 17–24; surfaces and muted/faint text " +
-      "blended from background and foreground fill Colors 25–28. " +
-      "Existing assignments stay attached to the same slots; colors missing from the scheme are unchanged.";
+    return `Replace colors in the ${PROFILE_LABELS[mode]} color palette from an iTerm2 color scheme ` +
+      "(see iterm2colorschemes.com).\n " +
+      "Any color slots you've already configured will retain their values.\n"+
+      "If you want to override them, reset first, or toggle 'Auto-assign Colors'";
   }
 
   private base16Description(mode: ProfileMode): string {
-    return `Replace colors in the ${PROFILE_LABELS[mode]} palette from a Base16 YAML scheme. ` +
-      "Existing color assignments stay attached to the same palette slots; missing colors are unchanged.";
+    return `Replace colors in the ${PROFILE_LABELS[mode]} color palette from a Base16 YAML scheme. ` +
+      "Any color slots you've already configured will retain their values.\n"+
+      "If you want to override them, reset first, or toggle 'Auto-assign Colors'";
   }
 
   private paletteSlotDescription(mode: ProfileMode, index: number): string {
     return this.plugin.settings.palettes[mode][index]
-      ? "Edit this palette color. All settings assigned to it update together."
+      ? ""
       : "Not set. Choose a color, or press Set to use the color shown by the picker.";
   }
 
@@ -643,88 +701,56 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
     }));
   }
 
-  private configurePaletteListFormat(setting: Setting, token: DisplayToken): void {
-    setting.addDropdown((dropdown) => dropdown
-      .addOption("", "Select a format")
-      .addOption("csv", "CSV")
-      .addOption("json", "JSON")
-      .setValue(this.paletteListFormat)
-      .onChange((value) => {
-        if (!this.isStale(token) && (value === "" || value === "csv" || value === "json")) {
-          this.paletteListFormat = value;
-          this.paletteListRevision++;
-        }
-      }));
+  private configureImportSource(setting: Setting, token: DisplayToken): void {
+    setting.addDropdown((dropdown) => {
+      dropdown.addOption("", "Select a source");
+      for (const [value, spec] of Object.entries(IMPORT_SOURCES)) dropdown.addOption(value, spec.label);
+      dropdown.setValue(this.importSource ?? "").onChange((value) => {
+        if (this.isStale(token)) return;
+        const source = isImportSource(value) ? value : null;
+        if (source === this.importSource) return;
+        this.importSource = source;
+        // One shared box: switching sources discards the previous draft and pending loads.
+        this.importText = "";
+        this.importRevision++;
+        this.refreshDisplayPreserveScroll();
+      });
+    });
   }
 
-  private configurePaletteListInput(setting: Setting, token: DisplayToken): void {
+  private configureImportInput(setting: Setting, source: ImportSource, token: DisplayToken): void {
+    const spec = IMPORT_SOURCES[source];
     setting.addTextArea((textarea) => {
-      textarea.setPlaceholder(PALETTE_LIST_PLACEHOLDER).setValue(this.paletteList)
+      textarea.setPlaceholder(spec.placeholder).setValue(this.importText)
         .onChange((value) => {
           if (!this.isStale(token)) {
-            this.paletteList = value;
-            this.paletteListRevision++;
+            this.importText = value;
+            this.importRevision++;
           }
         });
-      textarea.inputEl.rows = 7;
+      textarea.inputEl.rows = spec.rows;
       textarea.inputEl.addClass("theme-basics-base16-textarea");
     });
     setting.addButton((button) => button.setButtonText("Load file").onClick(() => {
       if (this.isStale(token)) return;
-      const revision = ++this.paletteListRevision;
+      const revision = ++this.importRevision;
       // The factory creates in the main document; adopt into the active popout if needed.
       const input = activeDocument.adoptNode(createEl("input", { type: "file" }));
-      input.accept = ".csv,.json,text/csv,application/json";
+      input.accept = spec.accept;
       input.onchange = async () => {
         const file = input.files?.[0];
-        if (!file || this.isStale(token) || revision !== this.paletteListRevision) return;
+        if (!file || this.isStale(token) || revision !== this.importRevision) return;
         try {
           const contents = await file.text();
-          if (this.isStale(token) || revision !== this.paletteListRevision) return;
-          this.paletteList = contents;
-          if (/\.csv$/i.test(file.name)) this.paletteListFormat = "csv";
-          else if (/\.json$/i.test(file.name)) this.paletteListFormat = "json";
+          if (this.isStale(token) || revision !== this.importRevision) return;
+          this.importText = contents;
+          if (!spec.fileName.test(file.name)) {
+            new Notice(`${file.name} doesn't look like a ${spec.label} file. Check the import source.`);
+          }
           this.refreshDisplayPreserveScroll();
         } catch (error) {
-          if (!this.isStale(token) && revision === this.paletteListRevision) {
-            new Notice(`Unable to read color list: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
-      };
-      input.click();
-    }));
-  }
-
-  private configureItermInput(setting: Setting, token: DisplayToken): void {
-    setting.addTextArea((textarea) => {
-      textarea.setPlaceholder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Ansi 0 Color</key>\n  ...")
-        .setValue(this.itermColors)
-        .onChange((value) => {
-          if (!this.isStale(token)) {
-            this.itermColors = value;
-            this.itermColorsRevision++;
-          }
-        });
-      textarea.inputEl.rows = 7;
-      textarea.inputEl.addClass("theme-basics-base16-textarea");
-    });
-    setting.addButton((button) => button.setButtonText("Load file").onClick(() => {
-      if (this.isStale(token)) return;
-      const revision = ++this.itermColorsRevision;
-      // The factory creates in the main document; adopt into the active popout if needed.
-      const input = activeDocument.adoptNode(createEl("input", { type: "file" }));
-      input.accept = ".itermcolors,.plist,.xml";
-      input.onchange = async () => {
-        const file = input.files?.[0];
-        if (!file || this.isStale(token) || revision !== this.itermColorsRevision) return;
-        try {
-          const contents = await file.text();
-          if (this.isStale(token) || revision !== this.itermColorsRevision) return;
-          this.itermColors = contents;
-          this.refreshDisplayPreserveScroll();
-        } catch (error) {
-          if (!this.isStale(token) && revision === this.itermColorsRevision) {
-            new Notice(`Unable to read color scheme: ${error instanceof Error ? error.message : String(error)}`);
+          if (!this.isStale(token) && revision === this.importRevision) {
+            new Notice(`Unable to read file: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
       };
@@ -739,7 +765,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       .onClick(async () => {
         if (this.isStale(token)) return;
         try {
-          const result = await this.plugin.applyItermColors(this.itermColors, mode, { autoAssign: this.autoAssignIterm });
+          const result = await this.plugin.applyItermColors(this.importText, mode, { autoAssign: this.autoAssign });
           new Notice(`Applied ${result.count} iTerm2 colors to the ${PROFILE_LABELS[mode]} palette` +
             (result.assigned ? ` and assigned ${result.assigned} settings.` : "."));
           if (!this.isStale(token)) this.refreshDisplayPreserveScroll();
@@ -749,15 +775,16 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       }));
   }
 
-  private configurePaletteListActions(setting: Setting, mode: ProfileMode, token: DisplayToken): void {
+  private configurePaletteListActions(
+    setting: Setting,
+    mode: ProfileMode,
+    format: "csv" | "json",
+    token: DisplayToken
+  ): void {
     const apply = async (operation: "append" | "replace"): Promise<void> => {
       if (this.isStale(token)) return;
-      if (!this.paletteListFormat) {
-        new Notice("Choose CSV or JSON before importing colors.");
-        return;
-      }
       try {
-        const count = await this.plugin.importPaletteColors(mode, this.paletteList, this.paletteListFormat, operation);
+        const count = await this.plugin.importPaletteColors(mode, this.importText, format, operation);
         new Notice(`Imported ${count} colors to the ${PROFILE_LABELS[mode]} palette.`);
         if (!this.isStale(token)) this.refreshDisplayPreserveScroll();
       } catch (error) {
@@ -1030,19 +1057,6 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
     );
   }
 
-  private configureBase16TextareaRow(setting: Setting, token: DisplayToken): void {
-    setting.addTextArea((textarea) => {
-      textarea
-        .setPlaceholder("Paste the base16 YAML here.")
-        .setValue(this.base16Yaml)
-        .onChange((value) => {
-          if (!this.isStale(token)) this.base16Yaml = value;
-        });
-      textarea.inputEl.rows = 9;
-      textarea.inputEl.addClass("theme-basics-base16-textarea");
-    });
-  }
-
   private configureBase16ApplyRow(setting: Setting, editedMode: ProfileMode, token: DisplayToken): void {
     setting.addButton((button) =>
       button
@@ -1050,10 +1064,10 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
         .setCta()
         .onClick(async () => {
           if (this.isStale(token)) return;
-          const yaml = this.base16Yaml;
+          const yaml = this.importText;
           let result;
           try {
-            result = await this.plugin.applyBase16Theme(yaml, editedMode, { autoAssign: this.autoAssignBase16 });
+            result = await this.plugin.applyBase16Theme(yaml, editedMode, { autoAssign: this.autoAssign });
           } catch (error) {
             new Notice(`Unable to apply Base16 theme: ${error instanceof Error ? error.message : String(error)}`);
             return;

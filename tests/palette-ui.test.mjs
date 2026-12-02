@@ -95,6 +95,9 @@ async function rendererChecks(bundle, styles) {
     const row = (name) => [...content().querySelectorAll('.setting-item')].find((el) => el.querySelector('.setting-item-name')?.textContent === name);
     const fire = async (el, type = 'change') => { el.dispatchEvent(new Event(type, { bubbles: true })); await tick(); };
     const click = async (el) => { el.click(); await tick(); };
+    const sourceSelect = () => row('Import source').querySelector('select');
+    const selectSource = async (value) => { const select = sourceSelect(); select.value = value; await fire(select); };
+    const listActions = () => row('Apply color list to Light');
     const selectButton = (el) => el.querySelector('.theme-basics-color-select');
     const swatch = (el) => {
       const element = el.querySelector('.theme-basics-color-swatch');
@@ -204,7 +207,7 @@ async function rendererChecks(bundle, styles) {
       await goto(null);
       const root = { hasPaletteLink: Boolean(row('Color palette')),
         pickers: content().querySelectorAll('input[type=color]').length,
-        base16: Boolean(row('Base16 YAML')), profile: Boolean(row('Profile to edit')), ...rootSummary() };
+        importSource: Boolean(row('Import source')), profile: Boolean(row('Profile to edit')), ...rootSummary() };
       const rootRefreshers = tab.colorControlRefreshers.size;
       await goto('Import / Export');
       const staleRootActions = ['Export settings', 'Import settings', 'Export as CSS snippet']
@@ -248,7 +251,8 @@ async function rendererChecks(bundle, styles) {
       await openPalette();
       leavingModal.onChooseSuggestion(staleRootChoice);
       await tick();
-      const page = { profile: Boolean(row('Profile to edit')), base16: Boolean(row('Base16 YAML')),
+      const page = { profile: Boolean(row('Profile to edit')), importSource: Boolean(row('Import source')),
+        sourceRows: ['iTerm2 color scheme', 'Base16 YAML', 'Color list'].filter((name) => row(name)),
         rootSettingsVisible: Boolean(row('Primary background')), refreshers: tab.colorControlRefreshers.size,
         nativePage: host.pageStack.length, modalClosed: tab.activeColorModal === null,
         staleRootAssignment: plugin.settings.colorAssignments.light.h1Color,
@@ -271,6 +275,7 @@ async function rendererChecks(bundle, styles) {
       const color2Shown = color2.querySelector('input[type=color]').value;
       const setButton = [...color2.querySelectorAll('button')].find((button) => button.textContent === 'Set');
       await click(setButton);
+      await selectSource('base16');
       const color1 = row('Color 1');
       const stalePicker = color1.querySelector('input[type=color]');
       const staleProfile = row('Profile to edit').querySelector('select');
@@ -288,7 +293,7 @@ async function rendererChecks(bundle, styles) {
       staleTextarea.value = 'base00: "999999"';
       await fire(staleTextarea, 'input');
       const stalePage = { color: plugin.settings.palettes.light[0], mode: plugin.settings.uiProfile,
-        yaml: tab.base16Yaml, refreshers: tab.colorControlRefreshers.size };
+        yaml: tab.importText, refreshers: tab.colorControlRefreshers.size };
       await goto('Headings');
       const afterSet = { shown: color2Shown, stored: plugin.settings.palettes.light[1],
         resolved: plugin.getResolvedProfile('light').h1Color, swatch: swatch(selectButton(h1Row())) };
@@ -332,7 +337,7 @@ async function rendererChecks(bundle, styles) {
       await fire(profile);
       const dark = { mode: plugin.settings.uiProfile, picker: row('Color 1').querySelector('input[type=color]').value,
         description: row('Color 1').querySelector('.setting-item-description').textContent,
-        pageStillOpen: Boolean(row('Base16 YAML')) };
+        pageStillOpen: Boolean(row('Import source')) };
       await goto('Backgrounds');
       dark.assignment = selectButton(row('Primary background')).textContent;
       await openPalette();
@@ -340,12 +345,13 @@ async function rendererChecks(bundle, styles) {
       back.value = 'light';
       await fire(back);
       const light = { picker: row('Color 1').querySelector('input[type=color]').value,
-        pageStillOpen: Boolean(row('Base16 YAML')) };
+        pageStillOpen: Boolean(row('Import source')) };
       await goto('Backgrounds');
       light.assignment = selectButton(row('Primary background')).textContent;
       await goto('Headings');
       light.heading = selectButton(h1Row()).textContent;
       await openPalette();
+      await selectSource('base16');
       const textarea = row('Base16 YAML').querySelector('textarea');
       textarea.value = 'base00: "abcdef"\nbase0C: "fedcba"';
       await fire(textarea, 'input');
@@ -358,7 +364,7 @@ async function rendererChecks(bundle, styles) {
         headingAssignment: plugin.settings.colorAssignments.light.h1Color,
         darkPalette: plugin.settings.palettes.dark[0],
         textareaResize: getComputedStyle(row('Base16 YAML').querySelector('textarea')).resize,
-        pageStillOpen: Boolean(row('Base16 YAML')) };
+        pageStillOpen: Boolean(row('Import source')) };
       await goto('Backgrounds');
       imported.assignment = selectButton(row('Primary background')).textContent;
       imported.resolved = plugin.getResolvedProfile('light').backgroundPrimary;
@@ -457,14 +463,14 @@ async function rendererChecks(bundle, styles) {
       plugin.registerCommands();
       await commands.get('reset-current-profile-overrides').callback();
       await tick();
-      const afterReset = { pageStillOpen: Boolean(row('Base16 YAML')),
+      const afterReset = { pageStillOpen: Boolean(row('Import source')),
         palette: plugin.settings.palettes.light[0], assignment: plugin.settings.colorAssignments.light.backgroundPrimary ?? null,
         setButton: Boolean([...row('Color 1').querySelectorAll('button')].find((button) => button.textContent === 'Set')) };
       await plugin.setPaletteColor('light', 0, '#123456');
       await plugin.setPaletteColor('dark', 0, '#abcdef');
       await commands.get('reset-all-overrides').callback();
       await tick();
-      const afterAllReset = { pageStillOpen: Boolean(row('Base16 YAML')),
+      const afterAllReset = { pageStillOpen: Boolean(row('Import source')),
         light: plugin.settings.palettes.light[0], dark: plugin.settings.palettes.dark[0],
         setButton: Boolean([...row('Color 1').querySelectorAll('button')].find((button) => button.textContent === 'Set')) };
       await closePalette();
@@ -588,6 +594,7 @@ async function rendererChecks(bundle, styles) {
       await switchProfile('light');
       pending.copySource = pendingState();
       await openPalette();
+      await selectSource('base16');
       const pendingTextarea = row('Base16 YAML').querySelector('textarea');
       pendingTextarea.value = 'base00: "123456"';
       await fire(pendingTextarea, 'input');
@@ -690,14 +697,12 @@ async function rendererChecks(bundle, styles) {
       await choose(await openChoices(h2Row()), 'Color 1 (not set)');
       await openPalette();
       const setList = async (format, value) => {
-        const formatControl = row('Color list format').querySelector('select');
-        formatControl.value = format;
-        await fire(formatControl);
+        if (sourceSelect().value !== format) await selectSource(format);
         const input = row('Color list').querySelector('textarea');
         input.value = value;
         await fire(input, 'input');
       };
-      const importList = async (label) => click([...row('Import colors').querySelectorAll('button')].find((el) => el.textContent === label));
+      const importList = async (label) => click([...listActions().querySelectorAll('button')].find((el) => el.textContent === label));
       await setList('csv', '#123456, rgba(1, 2, 3, 0.5)');
       await importList('Append colors');
       expanded.append = { count: plugin.settings.palettes.light.length, last: plugin.settings.palettes.light.slice(-2),
@@ -918,19 +923,22 @@ async function rendererChecks(bundle, styles) {
           await fire(fileInput);
         };
         const fileResults = {};
+        await selectSource('csv');
         await loadFile('colors.csv', '#010203, rgba(1, 2, 3, 0.5)');
-        fileResults.csv = { format: row('Color list format').querySelector('select').value,
+        fileResults.csv = { format: sourceSelect().value,
           text: row('Color list').querySelector('textarea').value };
-        await click([...row('Import colors').querySelectorAll('button')].find((el) => el.textContent === 'Append colors'));
+        await click([...listActions().querySelectorAll('button')].find((el) => el.textContent === 'Append colors'));
         fileResults.append = plugin.settings.palettes.light.slice(-2);
+        await selectSource('json');
+        fileResults.switchCleared = row('Color list').querySelector('textarea').value;
         await loadFile('colors.json', '["#abcdef", "#123456"]');
-        fileResults.json = { format: row('Color list format').querySelector('select').value,
+        fileResults.json = { format: sourceSelect().value,
           text: row('Color list').querySelector('textarea').value };
-        await click([...row('Import colors').querySelectorAll('button')].find((el) => el.textContent === 'Replace by position'));
+        await click([...listActions().querySelectorAll('button')].find((el) => el.textContent === 'Replace by position'));
         fileResults.replace = plugin.settings.palettes.light.slice(0, 2);
         const beforeBadFile = JSON.stringify(plugin.settings);
         await loadFile('bad.json', '["#abcdef", "not-a-color"]');
-        await click([...row('Import colors').querySelectorAll('button')].find((el) => el.textContent === 'Append colors'));
+        await click([...listActions().querySelectorAll('button')].find((el) => el.textContent === 'Append colors'));
         fileResults.invalid = { unchanged: JSON.stringify(plugin.settings) === beforeBadFile, notice: notices.at(-1) };
         const delayedFile = Promise.withResolvers();
         const delayedInput = await captureFileInput(() =>
@@ -942,12 +950,9 @@ async function rendererChecks(bundle, styles) {
         const newerList = row('Color list').querySelector('textarea');
         newerList.value = '["#654321"]';
         await fire(newerList, 'input');
-        const newerFormat = row('Color list format').querySelector('select');
-        newerFormat.value = 'json';
-        await fire(newerFormat);
         delayedFile.resolve('#abcdef');
         await tick();
-        fileResults.newerDraft = { format: row('Color list format').querySelector('select').value,
+        fileResults.newerDraft = { format: sourceSelect().value,
           text: row('Color list').querySelector('textarea').value };
         const delayedFile2 = Promise.withResolvers();
         const delayedInput2 = await captureFileInput(() =>
@@ -959,8 +964,11 @@ async function rendererChecks(bundle, styles) {
         await loadFile('newer.json', '["#fedcba"]');
         delayedFile2.resolve('#111111');
         await tick();
-        fileResults.newerFile = { format: row('Color list format').querySelector('select').value,
+        fileResults.newerFile = { format: sourceSelect().value,
           text: row('Color list').querySelector('textarea').value };
+        await loadFile('mismatch.csv', '#222222');
+        fileResults.mismatch = { format: sourceSelect().value,
+          text: row('Color list').querySelector('textarea').value, notice: notices.at(-1) };
         races.files = fileResults;
 
         // Exercise the actual settings-file handler with a >1 MB backup, but do
@@ -1010,13 +1018,13 @@ for (const path of ['declarative']) {
     assert.deepEqual(results[path].reopen, { beforeHide: true, afterReopen: true, hiddenButton: false,
       afterSecondReopen: true, saves: 0 });
     // Colour rows now live on sub-pages; the root has only profile controls and page entries.
-    assert.deepEqual(results[path].root, { hasPaletteLink: true, pickers: 0, base16: false, profile: true,
+    assert.deepEqual(results[path].root, { hasPaletteLink: true, pickers: 0, importSource: false, profile: true,
       pages: ['Color palette', 'Backgrounds', 'Links and emphasis', 'Typography', 'Headings', 'Advanced', 'Import / Export'],
       headedGroups: 0, sections: 0 });
     assert.deepEqual(results[path].headings, { levels: ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'], h1Color: true,
       backRoot: { pages: ['Color palette', 'Backgrounds', 'Links and emphasis', 'Typography', 'Headings', 'Advanced', 'Import / Export'],
         headedGroups: 0, sections: 0 } });
-    assert.deepEqual(results[path].page, { profile: true, base16: true, rootSettingsVisible: false, refreshers: 0,
+    assert.deepEqual(results[path].page, { profile: true, importSource: true, sourceRows: [], rootSettingsVisible: false, refreshers: 0,
       nativePage: 1, modalClosed: true, staleRootAssignment: 1,
       sectionIntroPadding: ['24px', '24px', '24px'],
       staleRootModalOpened: false, staleRootActions: [] });
@@ -1225,12 +1233,15 @@ for (const path of ['declarative']) {
     const { files } = results[path].races;
     assert.deepEqual(files.csv, { format: 'csv', text: '#010203, rgba(1, 2, 3, 0.5)' });
     assert.deepEqual(files.append, ['#010203', 'rgba(1, 2, 3, 0.5)']);
+    assert.equal(files.switchCleared, '');
     assert.deepEqual(files.json, { format: 'json', text: '["#abcdef", "#123456"]' });
     assert.deepEqual(files.replace, ['#abcdef', '#123456']);
     assert.equal(files.invalid.unchanged, true);
     assert.match(files.invalid.notice, /Invalid color/);
     assert.deepEqual(files.newerDraft, { format: 'json', text: '["#654321"]' });
     assert.deepEqual(files.newerFile, { format: 'json', text: '["#fedcba"]' });
+    assert.deepEqual(files.mismatch, { format: 'json', text: '#222222',
+      notice: "mismatch.csv doesn't look like a Color list (JSON) file. Check the import source." });
     assert.ok(results[path].races.largeSettingsFile.size > 1024 * 1024);
     assert.equal(results[path].races.largeSettingsFile.colors, 110000);
     assert.equal(results[path].races.largeSettingsFile.last, '#abcdef');

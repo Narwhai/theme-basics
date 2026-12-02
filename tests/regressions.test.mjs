@@ -479,9 +479,9 @@ test("settings use neutral palette labels and preserve a legacy value until chan
   const definitions = tab.getSettingDefinitions();
   const page = definitions.find((item) => item.name === "Color palette");
   const palette = paletteGroup(definitions);
-  assert.equal(definitions.some((item) => item.heading === "Import Base16 theme"), false);
-  assert.ok(page.items.some((item) => item.heading === "Import Base16 theme"));
-  assert.ok(page.items.some((item) => item.heading === "Import iTerm2 color scheme"));
+  assert.equal(definitions.some((item) => item.heading === "Import colors"), false);
+  assert.equal(page.items.filter((item) => item.heading?.startsWith("Import")).length, 1);
+  assert.ok(page.items.some((item) => item.heading === "Import colors"));
   assert.deepEqual(palette.items.slice(1).map((item) => item.name), Array.from({ length: 16 }, (_, i) => `Color ${i + 1}`));
   const h1 = h1ColorDef(definitions);
   const extra = {
@@ -1366,33 +1366,47 @@ test("palette CSV and JSON file inputs populate and validate before importing", 
     return input;
   };
   tab.refreshDisplayPreserveScroll = () => {};
-  const textArea = { inputEl: { addClass() {} }, setPlaceholder() { return this; }, setValue() { return this; },
-    onChange(callback) { this.change = callback; return this; } };
-  const buttons = [];
-  const setting = { addTextArea(configure) { configure(textArea); return this; }, addButton(configure) {
-    const button = { setButtonText(label) { this.label = label; return this; }, onClick(callback) { this.click = callback; return this; } };
-    configure(button); buttons.push(button); return this;
-  } };
+  const setting = () => {
+    const buttons = [];
+    const row = { buttons, addTextArea(configure) {
+      configure({ inputEl: { addClass() {} }, setPlaceholder() { return this; }, setValue() { return this; },
+        onChange() { return this; } });
+      return this;
+    }, addButton(configure) {
+      const button = { setButtonText(label) { this.label = label; return this; }, onClick(callback) { this.click = callback; return this; } };
+      configure(button); buttons.push(button); return this;
+    } };
+    return row;
+  };
+  const rowFor = (format) => {
+    const row = setting();
+    tab.configureImportInput(row, format, token);
+    tab.configurePaletteListActions(row, "light", format, token);
+    const find = (label) => row.buttons.find((button) => button.label === label);
+    return { load: find("Load file"), append: find("Append colors"), replace: find("Replace by position") };
+  };
   try {
-    tab.configurePaletteListInput(setting, token);
-    tab.configurePaletteListActions(setting, "light", token);
-    const load = buttons.find((button) => button.label === "Load file");
-    const append = buttons.find((button) => button.label === "Append colors");
-    const replace = buttons.find((button) => button.label === "Replace by position");
-    await load.click(); input.files = [new File(["#112233, #445566"], "palette.csv")]; await input.onchange();
-    assert.equal(tab.paletteListFormat, "csv");
-    await append.click();
+    const csv = rowFor("csv");
+    await csv.load.click(); input.files = [new File(["#112233, #445566"], "palette.csv")]; await input.onchange();
+    assert.equal(input.accept, ".csv,text/csv");
+    await csv.append.click();
     assert.deepEqual(plugin.settings.palettes.light.slice(-2), ["#112233", "#445566"]);
-    await load.click(); input.files = [new File(['["#abcdef", "#123456"]'], "palette.json")]; await input.onchange();
-    assert.equal(tab.paletteListFormat, "json");
-    await replace.click();
+    const json = rowFor("json");
+    await json.load.click(); input.files = [new File(['["#abcdef", "#123456"]'], "palette.json")]; await input.onchange();
+    await json.replace.click();
     assert.deepEqual(plugin.settings.palettes.light.slice(0, 2), ["#abcdef", "#123456"]);
     const before = structuredClone(plugin.settings);
-    await load.click(); input.files = [new File(['["#abcdef", "not-a-color"]'], "bad.json")]; await input.onchange();
-    await append.click();
+    await json.load.click(); input.files = [new File(['["#abcdef", "not-a-color"]'], "bad.json")]; await input.onchange();
+    await json.append.click();
     assert.deepEqual(plugin.settings, before);
     assert.match(notices.at(-1), /Invalid color/);
-    await load.click(); input.files = [{ name: "bad.csv", async text() { throw new Error("Unreadable file"); } }]; await input.onchange();
+    // A file that doesn't match the chosen source is loaded but flagged; the source is not switched.
+    const noticeCount = notices.length;
+    await csv.load.click(); input.files = [new File(['["#010203"]'], "list.json")]; await input.onchange();
+    assert.equal(tab.importText, '["#010203"]');
+    assert.equal(notices.length, noticeCount + 1);
+    assert.match(notices.at(-1), /list\.json doesn't look like a Color list \(CSV\) file/);
+    await csv.load.click(); input.files = [{ name: "bad.csv", async text() { throw new Error("Unreadable file"); } }]; await input.onchange();
     assert.match(notices.at(-1), /Unreadable file/);
   } finally {
     if (previousDocument === undefined) delete globalThis.activeDocument;
@@ -1400,6 +1414,36 @@ test("palette CSV and JSON file inputs populate and validate before importing", 
     if (previousCreateEl === undefined) delete globalThis.createEl;
     else globalThis.createEl = previousCreateEl;
   }
+});
+
+test("palette import rows depend on the selected source and switching clears the shared text", () => {
+  const { plugin, SettingsTab } = fixture();
+  const tab = new SettingsTab(plugin.app, plugin);
+  tab.refreshDisplayPreserveScroll = () => tab.update();
+  const importGroup = () => {
+    const palette = tab.getSettingDefinitions().find((item) => item.type === "page" && item.name === "Color palette");
+    return palette.items.find((item) => item.type === "group" && item.heading === "Import colors");
+  };
+  const names = () => importGroup().items.map((item) => item.name).filter(Boolean);
+  assert.deepEqual(names(), ["Import source"]);
+  const dropdown = { addOption(value, label) { (this.options ??= []).push([value, label]); return this; },
+    setValue(value) { this.value = value; return this; }, onChange(callback) { this.change = callback; return this; } };
+  const select = () => importGroup().items[1].render({ addDropdown(configure) { configure(dropdown); return this; } });
+  select();
+  assert.deepEqual(dropdown.options.map(([value]) => value), ["", "iterm", "base16", "csv", "json"]);
+  dropdown.change("iterm");
+  assert.deepEqual(names(), ["Import source", "iTerm2 color scheme", "Auto-assign colors", "Apply iTerm2 scheme to Light"]);
+  tab.importText = "draft";
+  select();
+  dropdown.change("base16");
+  assert.equal(tab.importText, "");
+  assert.deepEqual(names(), ["Import source", "Base16 YAML", "Auto-assign colors", "Apply Base16 theme to Light"]);
+  select();
+  dropdown.change("csv");
+  assert.deepEqual(names(), ["Import source", "Color list", "Apply color list to Light"]);
+  select();
+  dropdown.change("");
+  assert.deepEqual(names(), ["Import source"]);
 });
 
 function profileDropdown() {

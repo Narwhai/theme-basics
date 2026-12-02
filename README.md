@@ -105,9 +105,18 @@ are not applied until **Set**.
 Existing legacy custom CSS values, including transparency, are preserved until
 explicitly changed or reset.
 
+### Importing colors
+
+All imports live in one **Import colors** section on the palette page. Choose
+an **Import source** (iTerm2 color scheme, Base16 theme, Color list (CSV) or
+Color list (JSON)) to show that source's fields. The text box is shared and is
+cleared when you switch source. **Load file** fills it from a file; a file whose
+extension doesn't match the selected source is still loaded, but a notice flags
+the mismatch. Imports go into the profile being edited.
+
 ### Importing iTerm2 color schemes
 
-On the palette page, paste the contents of an `.itermcolors` file from
+Select **iTerm2 color scheme**, paste the contents of an `.itermcolors` file from
 [iTerm2 Color Schemes](https://iterm2colorschemes.com/) or load the file, then
 press **Apply**. Schemes are imported into the profile being edited, so pick
 one that matches it, e.g. *Flexoki Dark* for the Dark profile and *Flexoki
@@ -156,9 +165,9 @@ color unless you assign them yourself.
 Because these are normal palette assignments, you can change any of them
 afterwards, and editing a palette slot updates every setting assigned to it.
 
-### Importing colors
+### Importing color lists
 
-On the palette page, paste a list or load a CSV/JSON file, select its format,
+Select **Color list (CSV)** or **Color list (JSON)**, paste a list or load a file,
 then choose **Append colors** or **Replace by position**. JSON must be an array
 of color strings, for example:
 
@@ -176,7 +185,9 @@ only slots represented in the list, leaving later slots and all assignments in
 place. Colors assigned to changed slots update accordingly. There is no fixed
 palette-size limit.
 
-Base16 YAML import remains available: Color 1 corresponds to `base00` and
+### Importing Base16 themes
+
+Select **Base16 theme**, then paste or load a Base16 `.yaml` file. Color 1 corresponds to `base00` and
 Color 16 to `base0F`. It replaces only supplied first-16 colors, leaving other
 slots, assignments, and legacy color overrides untouched. Copying a profile
 includes its palette and assignments; resetting a profile clears them along with
