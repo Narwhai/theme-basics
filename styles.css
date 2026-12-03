@@ -25,6 +25,10 @@
   padding-top: 1.5rem;
 }
 
+.theme-basics-multiline-description .setting-item-description {
+  white-space: pre-line;
+}
+
 /* Keeps reset icons aligned when values differ in width (e.g. "2" vs "2.00"). */
 .theme-basics-settings .setting-item-control > .slider-value,
 .theme-basics-section .setting-item-control > .slider-value {

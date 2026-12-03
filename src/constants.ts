@@ -179,13 +179,13 @@ export const COLOR_OPTIONS: ColorOption[] = [
   {
     key: "interactiveBackground",
     name: "Interactive background",
-    description: "Background for buttons and dropdowns throughout Obsidian.",
+    description: "Background for buttons and dropdowns.",
     variableName: CSS_VARIABLES.interactiveBackground,
   },
   {
     key: "formFieldBackground",
     name: "Form field background",
-    description: "Background for search and other text fields throughout Obsidian.",
+    description: "Background for search and other text fields.",
     variableName: CSS_VARIABLES.formFieldBackground,
   },
   {

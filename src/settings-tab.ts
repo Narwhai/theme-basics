@@ -54,8 +54,7 @@ const IMPORT_SOURCES: Record<ImportSource, ImportSourceSpec> = {
   iterm: {
     label: "iTerm2 color scheme",
     inputName: "iTerm2 color scheme",
-    inputDesc: "Paste the contents of an .itermcolors file or load one. " +
-      "Pick a scheme that matches this profile, e.g. a dark scheme for the Dark profile.",
+    inputDesc: "Paste or load a .itermcolors file",
     placeholder: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Ansi 0 Color</key>\n  ...",
     rows: 7,
     accept: ".itermcolors,.plist,.xml",
@@ -64,7 +63,7 @@ const IMPORT_SOURCES: Record<ImportSource, ImportSourceSpec> = {
   base16: {
     label: "Base16 theme",
     inputName: "Base16 YAML",
-    inputDesc: "Paste the full text of a Base16 .yaml file or load one. " +
+    inputDesc: "Paste or load a Base16 .yaml file.\n" +
       "Lines containing base00–base0F hex values are detected automatically; all other lines are ignored.",
     placeholder: "Paste the base16 YAML here.",
     rows: 9,
@@ -94,9 +93,8 @@ const IMPORT_SOURCES: Record<ImportSource, ImportSourceSpec> = {
 function isImportSource(value: string): value is ImportSource {
   return value === "iterm" || value === "base16" || value === "csv" || value === "json";
 }
-const AUTO_ASSIGN_DESC = "Also assign the imported colors to settings by their meaning: backgrounds, " +
-  "text, links, code, tags and more. Headings are left to inherit the text color. Overrides those settings' current colors; " +
-  "settings without a matching color keep theirs.";
+const AUTO_ASSIGN_DESC = "Assign the imported colors to settings by their meaning: backgrounds, " +
+  "text, links, code, tags and more.\n";
 
 /** Settings sub-pages in root display order; both rendering paths build from this table. */
 type SettingsPageId = "palette" | "backgrounds" | "links" | "typography" | "headings" | "advanced" | "importExport";
@@ -472,6 +470,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       searchable: false,
       render: (setting) => {
         setting.setHeading();
+        setting.setClass("theme-basics-multiline-description");
       },
     };
   }
@@ -586,7 +585,6 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
     const source = this.importSource;
     const items: SettingGroupItem[] = [{
       name: "Import source",
-      desc: "Choose what kind of colors to import.",
       render: this.renderRow(token, (setting, rowToken) => this.configureImportSource(setting, rowToken)),
     }];
     if (source) {
@@ -629,9 +627,9 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
       case "base16":
         return this.base16Description(mode);
       case "csv":
-        return `${this.paletteListDescription(mode)} Example: #1e1e2e, #f38ba8, rgb(166, 227, 161).`;
+        return `${this.paletteListDescription(mode)}\nExample: #1e1e2e, #f38ba8, rgb(166, 227, 161).`;
       case "json":
-        return `${this.paletteListDescription(mode)} Example: ["#1e1e2e", "#f38ba8", "rgb(166, 227, 161)"].`;
+        return `${this.paletteListDescription(mode)}\nExample: ["#1e1e2e", "#f38ba8", "rgb(166, 227, 161)"].`;
     }
   }
 
@@ -668,7 +666,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   }
 
   private base16Description(mode: ProfileMode): string {
-    return `Replace colors in the ${PROFILE_LABELS[mode]} color palette from a Base16 YAML scheme. ` +
+    return `Replace colors in the ${PROFILE_LABELS[mode]} color palette from a Base16 YAML scheme.\n` +
       "Any color slots you've already configured will retain their values.\n"+
       "If you want to override them, reset first, or toggle 'Auto-assign Colors'";
   }
@@ -870,7 +868,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   private colorDef(mode: ProfileMode, option: ColorOption, token: DisplayToken): SettingGroupItem {
     return {
       name: option.name,
-      desc: `${option.description} Reset to inherit the theme default.`,
+      desc: `${option.description}`,
       render: this.renderRow(token, (setting, rowToken) =>
         this.configureColorSetting(setting, mode, option, rowToken)
       ),
@@ -880,7 +878,7 @@ export class DefaultThemeStyleTunerSettingTab extends PluginSettingTab {
   private sliderDef(mode: ProfileMode, option: SliderOption, token: DisplayToken): SettingGroupItem {
     return {
       name: option.name,
-      desc: `${option.description} Reset to inherit the theme default.`,
+      desc: `${option.description}`,
       render: this.renderRow(token, (setting, rowToken) => {
         this.configureSliderSetting(setting, mode, option, rowToken);
       }),
