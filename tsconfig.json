@@ -17,7 +17,7 @@
     "strictBindCallApply": true,
     "useUnknownInCatchVariables": true,
     "allowSyntheticDefaultImports": true,
-    "lib": ["DOM", "ES2019"]
+    "lib": ["DOM", "ES2020"]
   },
   "include": ["src/**/*.ts"]
 }
